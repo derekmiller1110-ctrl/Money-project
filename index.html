@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chat Room</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #121a2b;
+      --panel-soft: #1a2338;
+      --text: #f3f6ff;
+      --muted: #9db0d8;
+      --accent: #4f8cff;
+      --accent-hover: #3a76e8;
+      --border: #283553;
+      --ok: #95e9b4;
+      --radius: 14px;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: "Segoe UI", Inter, Arial, sans-serif;
+      background: radial-gradient(circle at top, #16213b 0%, var(--bg) 52%);
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+
+    .app {
+      width: min(960px, 100%);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: 0 20px 45px rgba(0, 0, 0, 0.35);
+    }
+
+    .header {
+      padding: 16px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      border-bottom: 1px solid var(--border);
+      background: linear-gradient(180deg, #15213b 0%, var(--panel) 100%);
+    }
+
+    .title {
+      font-size: 1.05rem;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+    }
+
+    .status {
+      color: var(--ok);
+      font-size: 0.9rem;
+    }
+
+    .join {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 10px;
+      padding: 16px 18px;
+      border-bottom: 1px solid var(--border);
+      background: var(--panel-soft);
+    }
+
+    .join input,
+    .composer input {
+      width: 100%;
+      padding: 11px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0f1728;
+      color: var(--text);
+      outline: none;
+    }
+
+    .join input:focus,
+    .composer input:focus {
+      border-color: var(--accent);
+    }
+
+    button {
+      border: 0;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      font-weight: 700;
+      padding: 11px 14px;
+      cursor: pointer;
+    }
+
+    button:hover {
+      background: var(--accent-hover);
+    }
+
+    .messages {
+      height: 420px;
+      overflow-y: auto;
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: #0e1627;
+    }
+
+    .msg {
+      max-width: 75%;
+      background: #1a2440;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 9px 10px;
+      line-height: 1.35;
+    }
+
+    .msg.me {
+      align-self: flex-end;
+      background: #23407d;
+    }
+
+    .meta {
+      color: var(--muted);
+      font-size: 0.78rem;
+      margin-bottom: 3px;
+    }
+
+    .system {
+      align-self: center;
+      color: var(--muted);
+      font-size: 0.86rem;
+      border: 1px dashed var(--border);
+      border-radius: 999px;
+      padding: 4px 10px;
+      background: #111b31;
+    }
+
+    .composer {
+      border-top: 1px solid var(--border);
+      padding: 12px 18px 16px;
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 10px;
+      background: var(--panel);
+    }
+
+    @media (max-width: 700px) {
+      .join {
+        grid-template-columns: 1fr;
+      }
+
+      .msg {
+        max-width: 100%;
+      }
+    }
+  </style>
+</head>
+<body>
+  <section class="app">
+    <header class="header">
+      <div class="title">Realtime Chat Room</div>
+      <div id="status" class="status">Not connected</div>
+    </header>
+
+    <form id="joinForm" class="join">
+      <input id="username" type="text" maxlength="24" placeholder="Your name" required />
+      <input id="room" type="text" maxlength="24" placeholder="Room (e.g. general)" value="general" required />
+      <button type="submit">Join</button>
+    </form>
+
+    <div id="messages" class="messages"></div>
+
+    <form id="chatForm" class="composer">
+      <input id="message" type="text" maxlength="1000" placeholder="Type your message..." disabled required />
+      <button id="sendBtn" type="submit" disabled>Send</button>
+    </form>
+  </section>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+
+    const statusEl = document.getElementById("status");
+    const joinForm = document.getElementById("joinForm");
+    const chatForm = document.getElementById("chatForm");
+    const usernameEl = document.getElementById("username");
+    const roomEl = document.getElementById("room");
+    const messageEl = document.getElementById("message");
+    const sendBtn = document.getElementById("sendBtn");
+    const messagesEl = document.getElementById("messages");
+
+    let currentUser = "";
+
+    function appendSystemMessage(text) {
+      const el = document.createElement("div");
+      el.className = "system";
+      el.textContent = text;
+      messagesEl.appendChild(el);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    function appendChatMessage({ username, text, timestamp }) {
+      const wrapper = document.createElement("div");
+      wrapper.className = `msg ${username === currentUser ? "me" : ""}`;
+
+      const meta = document.createElement("div");
+      meta.className = "meta";
+      const time = new Date(timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      meta.textContent = `${username} • ${time}`;
+
+      const body = document.createElement("div");
+      body.textContent = text;
+
+      wrapper.appendChild(meta);
+      wrapper.appendChild(body);
+      messagesEl.appendChild(wrapper);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    joinForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const username = usernameEl.value.trim();
+      const room = roomEl.value.trim();
+      if (!username || !room) {
+        return;
+      }
+
+      currentUser = username;
+      socket.emit("joinRoom", { username, room });
+
+      messageEl.disabled = false;
+      sendBtn.disabled = false;
+      messageEl.focus();
+
+      statusEl.textContent = `Connected as ${username} in #${room}`;
+    });
+
+    chatForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const text = messageEl.value.trim();
+      if (!text) {
+        return;
+      }
+
+      socket.emit("chatMessage", text);
+      messageEl.value = "";
+      messageEl.focus();
+    });
+
+    socket.on("chatMessage", appendChatMessage);
+
+    socket.on("systemMessage", ({ text }) => {
+      appendSystemMessage(text);
+    });
+
+    socket.on("roomCount", (count) => {
+      const room = roomEl.value.trim() || "general";
+      statusEl.textContent = `#${room} • ${count} online`;
+    });
+
+    socket.on("disconnect", () => {
+      appendSystemMessage("Disconnected from server.");
+      statusEl.textContent = "Disconnected";
+      messageEl.disabled = true;
+      sendBtn.disabled = true;
+    });
+  </script>
+</body>
+</html>
+            <button class="buy-btn" type="button">Buy</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="img-placeholder">Image Placeholder</div>
+          <div class="card-body">
+            <div class="title-row">
+              <h3>Low-Profile Phone Stand</h3>
+              <span class="price">$6.49</span>
+            </div>
+            <p class="desc">Minimal stand with cable pass-through, designed for desks and nightstands.</p>
+            <button class="buy-btn" type="button">Buy</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="img-placeholder">Image Placeholder</div>
+          <div class="card-body">
+            <div class="title-row">
+              <h3>Geometric Planter Set</h3>
+              <span class="price">$9.75</span>
+            </div>
+            <p class="desc">Set of three modern planters ideal for succulents and indoor decor displays.</p>
+            <button class="buy-btn" type="button">Buy</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="img-placeholder">Image Placeholder</div>
+          <div class="card-body">
+            <div class="title-row">
+              <h3>Headphone Hanger Clip</h3>
+              <span class="price">$4.95</span>
+            </div>
+            <p class="desc">Clamp-on desk hanger that keeps headphones accessible while saving surface space.</p>
+            <button class="buy-btn" type="button">Buy</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="img-placeholder">Image Placeholder</div>
+          <div class="card-body">
+            <div class="title-row">
+              <h3>Controller Wall Mount</h3>
+              <span class="price">$7.99</span>
+            </div>
+            <p class="desc">Universal wall mount bracket for gaming controllers with clean cable routing.</p>
+            <button class="buy-btn" type="button">Buy</button>
+          </div>
+        </article>
+
+        <article class="card">
+          <div class="img-placeholder">Image Placeholder</div>
+          <div class="card-body">
+            <div class="title-row">
+              <h3>Custom Nameplate Template</h3>
+              <span class="price">$5.25</span>
+            </div>
+            <p class="desc">Editable nameplate file for desks, doors, and office setups with easy personalization.</p>
+            <button class="buy-btn" type="button">Buy</button>
+          </div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    © 2026 PrinthubLab • 3D Print Marketplace
+  </footer>
+</body>
+</html>
